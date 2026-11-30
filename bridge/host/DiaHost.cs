@@ -256,10 +256,39 @@ public static class DiaHost
                     foreach (var pi in et.Elements("pouInstance")) { if (first != null) first.AddBeforeSelf(new XElement(pi)); else t.Add(new XElement(pi)); }
                 }
             }
+            // ParseProgrammingProject only ADDS to the live model: existing POUs keep their old body
+            // and tag-table variables are appended (duplicates). doc already holds the complete merged
+            // project, so drop the live POUs, data types and Default tag-table variables first.
+            ClearLive(proj, doc.Root);
             Call(Device, "ParseProgrammingProject", doc.Root, true);
             r["dataTypes"] = nd; r["pous"] = np; r["variables"] = nv;
             return r;
         });
+    }
+
+    static void ClearLive(object proj, XElement root)
+    {
+        var pm = Get(proj, "PouManager");
+        int rp = 0, rd = 0, rv = 0;
+        foreach (var n in root.Element("types").Element("pous").Elements("pou").Select(e => (string)e.Attribute("name")).ToList())
+        {
+            var a = new object[] { n, null };
+            var m = proj.GetType().GetMethod("TryGetPouByName");
+            if ((bool)m.Invoke(proj, a) && a[1] != null) { Call(pm, "RemovePou", a[1]); rp++; }
+        }
+        var dm = Get(proj, "DutManager");
+        foreach (var dt in ((IEnumerable)Get(dm, "DataTypeList")).Cast<object>().ToList())
+        {
+            string n = Convert.ToString(Get(dt, "Name"));
+            if (root.Element("types").Element("dataTypes").Elements("dataType").Any(e => (string)e.Attribute("name") == n)) { Call(dm, "RemoveDataType", dt); rd++; }
+        }
+        try
+        {
+            var live = Call(Device, "GetDefaultGlobalVarList") as IList;
+            if (live != null) { rv = live.Count; try { live.Clear(); } catch (Exception ex) { Log.Add("var clear: " + Flat(ex)); } }
+        }
+        catch (Exception ex) { Log.Add("GetDefaultGlobalVarList: " + Flat(ex)); }
+        Log.Add("cleared live model: pous " + rp + ", dataTypes " + rd + ", default vars " + rv);
     }
 
     // ------------------------------------------------------------------ compile
