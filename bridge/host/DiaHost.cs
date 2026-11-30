@@ -226,7 +226,7 @@ public static class DiaHost
             {
                 dts.RemoveNodes(); pous.RemoveNodes();
                 foreach (var t in res.Elements("task")) t.Elements("pouInstance").Remove();
-                foreach (var g in res.Elements("globalVars").Where(g => (string)g.Attribute("type") == "Default").ToList()) { if ((string)g.Attribute("name") == "Default_Tag_Table") g.RemoveNodes(); else g.Remove(); }
+                foreach (var g in res.Elements("globalVars").ToList()) { var gt = (string)g.Attribute("type"); if (gt == "Default") { if ((string)g.Attribute("name") == "Default_Tag_Table") g.RemoveNodes(); else g.Remove(); } else if (gt == null) g.Remove(); }
             }
             int nd = 0, np = 0, nv = 0;
             foreach (var dt in exp.Descendants("dataTypes").Elements("dataType")) { string n = (string)dt.Attribute("name"); dts.Elements("dataType").Where(e => (string)e.Attribute("name") == n).Remove(); dts.Add(new XElement(dt)); nd++; }
@@ -240,8 +240,11 @@ public static class DiaHost
                     var ex = res.Elements("globalVars").FirstOrDefault(g => (string)g.Attribute("name") == gn);
                     if (ex == null)
                     {
-                        ex = new XElement("globalVars", new XAttribute("name", gn), new XAttribute("type", (string)eg.Attribute("type") ?? "Default"));
-                        var last = res.Elements("globalVars").First(); last.AddBeforeSelf(ex);
+                        ex = new XElement("globalVars", new XAttribute("name", gn));
+                        // user tag sheets carry a globalId and no type; system tables carry a type
+                        if (eg.Attribute("type") != null) ex.Add(new XAttribute("type", (string)eg.Attribute("type")));
+                        else ex.Add(new XAttribute("globalId", (string)eg.Attribute("globalId") ?? Guid.NewGuid().ToString()));
+                        var last = res.Elements("globalVars").Last(); last.AddAfterSelf(ex);
                     }
                     foreach (var v in eg.Elements("variable")) { string vn = (string)v.Attribute("name"); ex.Elements("variable").Where(e => (string)e.Attribute("name") == vn).Remove(); ex.Add(new XElement(v)); nv++; }
                 }
@@ -295,8 +298,8 @@ public static class DiaHost
                     var g = res.Elements("globalVars").FirstOrDefault(e => (string)e.Attribute("name") == n);
                     if (g != null && g.Attribute("type") != null) continue;   // system tables (Default, CanOpen, C ...)
                     if (g == null && (n == "Default_Tag_Table" || n.EndsWith("_Tag_Table"))) continue;
+                    // live sheet is dropped; ParseProgrammingProject recreates the ones still in the merged XML
                     try { sheets.Remove(s); rs++; } catch (Exception ex) { Log.Add("remove sheet " + n + ": " + Flat(ex)); }
-                    if (g != null) g.Remove();
                 }
             }
             catch (Exception ex) { Log.Add("GlobalVarManager: " + Flat(ex)); }

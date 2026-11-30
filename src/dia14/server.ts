@@ -294,6 +294,7 @@ export function createServer(config: DiaConfig): McpServer {
       outputPath: z.string().describe("Where to write the generated XML"),
       skipObjects: z.array(z.string()).optional().describe("Object (file) names to skip, e.g. GVL_Hw, PlcPrg"),
       skipTypes: z.array(z.string()).optional().describe("Drop variables of these types and POUs with these names"),
+      gvlSheets: z.boolean().optional().describe("Each VAR_GLOBAL file (except Default_Tag_Table) becomes its own tag sheet named after the file"),
       renames: z.record(z.string()).optional().describe("Whole-word identifier renames, e.g. Step -> StepNo"),
       directIo: z.boolean().optional().describe("Rewrite X0_3 / Y1_5 into direct addresses X0.3 / Y1.5 in ST bodies"),
       taskPrograms: z.array(z.string()).optional().describe("Programs for the cyclic task, in call order (AS cannot call a program from a program)"),
