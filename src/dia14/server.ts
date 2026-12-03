@@ -23,6 +23,7 @@ import {
   listArchiveEntries,
   listDeviceCatalog,
   resolveWorkspacePath,
+  runCommand,
   scanWorkspaceProjects
 } from "./interop.js";
 import {
@@ -258,6 +259,25 @@ export function createServer(config: DiaConfig): McpServer {
           return runHost(config, resolveWorkspacePath(config.workspaceDir, programPath), { action: "inspect" });
         }
         return loadProgram(config, programPath);
+      })
+  );
+
+  server.tool(
+    "read_project_st",
+    "Reads the program code of a .diade project (AS, DIADesigner 1.14) as Structured Text. The project file is encrypted; the in-process host loads it in DIADesigner and dumps ProgrammingProject.GetXml(), which is turned into one .st file per object (TYPE, PROGRAM / FUNCTION_BLOCK, VAR_GLOBAL sheets with addresses in comments) plus _task.txt. The files feed st_to_export unchanged. Read-only; DIADesigner may stay open. Saved project only (unsaved edits in an open DIADesigner are not included).",
+    {
+      projectPath: z.string().describe("Path to the .diade project"),
+      outputDir: z.string().describe("Directory for the .st files (existing same-name files are overwritten)"),
+      xmlPath: z.string().optional().describe("Where to keep the full project XML dump (default: <outputDir>/_project.xml)")
+    },
+    async ({ projectPath, outputDir, xmlPath }) =>
+      guard(async () => {
+        const script = path.resolve(__dirname, "..", "tools", "diade_to_st.js");
+        const args = [script, resolveWorkspacePath(config.workspaceDir, projectPath), path.resolve(outputDir)];
+        if (xmlPath) args.push(`--xml=${path.resolve(xmlPath)}`);
+        const r = await runCommand(process.execPath, args, { timeoutMs: 700000, maxOutputBytes: 1024 * 1024 });
+        if (r.code !== 0) throw new Error(`diade_to_st failed (exit ${r.code}): ${r.stderr.slice(0, 2000)}`);
+        return JSON.parse(r.stdout);
       })
   );
 

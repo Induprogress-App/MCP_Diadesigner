@@ -216,3 +216,13 @@ mis-translate logic that don't show up as a compile error.
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+## Odczyt kodu ST z projektu .diade (read_project_st)
+
+Plik `.diade` (AS, DIADesigner 1.14) jest zaszyfrowany, a eksport z GUI daje zaszyfrowany `.export`.
+`read_project_st` (i skrypt `node tools/diade_to_st.js <projekt.diade> <katalog> [--xml=zrzut.xml]`)
+laduje projekt przez DiaHost w prawdziwym DIADesignerze, zrzuca `ProgrammingProject.GetXml()`
+(zwykly XML PLCopen) i zapisuje po jednym pliku `.st` na obiekt: typy, POU, arkusze VAR_GLOBAL
+(adres w komentarzu) oraz `_task.txt`. Pliki ida bez zmian do `st_to_export`
+(sprawdzone: PM1 -> ST -> import clean -> kompilacja 0 bledow). Czyta tylko zapisany projekt.
+Gotowy zrzut XML (`_project.xml`) czyta tez `get_pou` / `list_pous` (rozszerzenie `.export`).
