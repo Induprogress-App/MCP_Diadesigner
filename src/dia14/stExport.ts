@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 /**
  * Generator of a DIADesigner project fragment (".EXPORT"-style XML) from IEC 61131-3 Structured Text files.
  *
@@ -18,6 +19,8 @@ import * as path from "path";
 export interface StExportOptions {
   /** Object (file base) names to ignore, e.g. ["GVL_Hw"]. */
   skipObjects?: string[];
+  /** Each VAR_GLOBAL file other than the tag table becomes its own user tag sheet named after the file. */
+  gvlSheets?: boolean;
   /** Variables / instances of these types are dropped (and POUs of these names are not emitted). */
   skipTypes?: string[];
   /** Whole-word identifier renames applied to code, declarations and comments. */
@@ -67,7 +70,7 @@ interface Variable {
 
 const ELEMENTARY = new Set([
   "BOOL", "SINT", "INT", "DINT", "LINT", "USINT", "UINT", "UDINT", "ULINT",
-  "BYTE", "WORD", "DWORD", "LWORD", "REAL", "LREAL", "TIME"
+  "BYTE", "WORD", "DWORD", "LWORD", "REAL", "LREAL", "TIME", "TIMER", "COUNTER"
 ]);
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -349,6 +352,7 @@ export async function stToExport(inputs: string[], outputPath: string, options: 
   const dtXml: string[] = [];
   const pouXmls: string[] = [];
   const globals: string[] = [];
+  const sheets = new Map<string, string[]>();
   let withAddress = 0;
   const seen = new Set<string>();
   // Function block instances take no address; a comment such as (* M3 motor *) is a label, not an address.
@@ -386,7 +390,9 @@ export async function stToExport(inputs: string[], outputPath: string, options: 
         for (const v of parseVarLines(b.lines, obj)) {
           if (skipTypes.has(v.type.trim())) continue;
           if (fbNames.has(v.type.trim())) v.address = undefined;
-          globals.push(varXml(v, "VAR", warnings, true));
+          const sheet = options.gvlSheets && obj !== (options.tagTable ?? "Default_Tag_Table") ? obj : null;
+          const x = varXml(v, "VAR", warnings, true);
+          if (sheet) { if (!sheets.has(sheet)) sheets.set(sheet, []); sheets.get(sheet)!.push(x); } else globals.push(x);
           if (v.address) withAddress++;
         }
       }
@@ -428,8 +434,9 @@ export async function stToExport(inputs: string[], outputPath: string, options: 
   const xml =
     `<?xml version="1.0" encoding="utf-8"?>\n<project><types><dataTypes>${dtXml.join("\n")}</dataTypes><pous>${pouXmls.join("\n")}</pous></types>` +
     `<instances><configurations><configuration name="Config"><resource name="Res">` +
-    `<globalVars name="${esc(options.tagTable ?? "Default_Tag_Table")}" type="Default">${globals.join("\n")}</globalVars>${task}` +
+    `<globalVars name="${esc(options.tagTable ?? "Default_Tag_Table")}" type="Default">${globals.join("\n")}</globalVars>` +
+    [...sheets].map(([n, v]) => `<globalVars name="${esc(n)}" globalId="${randomUUID()}">${v.join("\n")}</globalVars>`).join("") + task +
     `</resource></configuration></configurations></instances></project>\n`;
   await writeFile(outputPath, xml, "utf8");
-  return { outputPath, dataTypes, pous, globalVariables: globals.length, withAddress, skipped, task: taskPrograms, warnings };
+  return { outputPath, dataTypes, pous, globalVariables: globals.length + [...sheets.values()].reduce((a, v) => a + v.length, 0), withAddress, skipped, task: taskPrograms, warnings };
 }

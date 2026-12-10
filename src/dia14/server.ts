@@ -23,6 +23,7 @@ import {
   listArchiveEntries,
   listDeviceCatalog,
   resolveWorkspacePath,
+  runCommand,
   scanWorkspaceProjects
 } from "./interop.js";
 import {
@@ -262,6 +263,25 @@ export function createServer(config: DiaConfig): McpServer {
   );
 
   server.tool(
+    "read_project_st",
+    "Reads the program code of a .diade project (AS, DIADesigner 1.14) as Structured Text. The project file is encrypted; the in-process host loads it in DIADesigner and dumps ProgrammingProject.GetXml(), which is turned into one .st file per object (TYPE, PROGRAM / FUNCTION_BLOCK, VAR_GLOBAL sheets with addresses in comments) plus _task.txt. The files feed st_to_export unchanged. Read-only; DIADesigner may stay open. Saved project only (unsaved edits in an open DIADesigner are not included).",
+    {
+      projectPath: z.string().describe("Path to the .diade project"),
+      outputDir: z.string().describe("Directory for the .st files (existing same-name files are overwritten)"),
+      xmlPath: z.string().optional().describe("Where to keep the full project XML dump (default: <outputDir>/_project.xml)")
+    },
+    async ({ projectPath, outputDir, xmlPath }) =>
+      guard(async () => {
+        const script = path.resolve(__dirname, "..", "tools", "diade_to_st.js");
+        const args = [script, resolveWorkspacePath(config.workspaceDir, projectPath), path.resolve(outputDir)];
+        if (xmlPath) args.push(`--xml=${path.resolve(xmlPath)}`);
+        const r = await runCommand(process.execPath, args, { timeoutMs: 700000, maxOutputBytes: 1024 * 1024 });
+        if (r.code !== 0) throw new Error(`diade_to_st failed (exit ${r.code}): ${r.stderr.slice(0, 2000)}`);
+        return JSON.parse(r.stdout);
+      })
+  );
+
+  server.tool(
     "compile_program",
     "Compiles (or only syntax-checks) a PLC program container using DIADesigner's ISP compiler. For a .diade project (AS series) the real application is hosted in-process (no UI, nothing written) and the result is the compiler's error list with error code, program and line.",
     {
@@ -294,6 +314,7 @@ export function createServer(config: DiaConfig): McpServer {
       outputPath: z.string().describe("Where to write the generated XML"),
       skipObjects: z.array(z.string()).optional().describe("Object (file) names to skip, e.g. GVL_Hw, PlcPrg"),
       skipTypes: z.array(z.string()).optional().describe("Drop variables of these types and POUs with these names"),
+      gvlSheets: z.boolean().optional().describe("Each VAR_GLOBAL file (except Default_Tag_Table) becomes its own tag sheet named after the file"),
       renames: z.record(z.string()).optional().describe("Whole-word identifier renames, e.g. Step -> StepNo"),
       directIo: z.boolean().optional().describe("Rewrite X0_3 / Y1_5 into direct addresses X0.3 / Y1.5 in ST bodies"),
       taskPrograms: z.array(z.string()).optional().describe("Programs for the cyclic task, in call order (AS cannot call a program from a program)"),

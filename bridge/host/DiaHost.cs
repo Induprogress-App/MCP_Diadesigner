@@ -226,7 +226,7 @@ public static class DiaHost
             {
                 dts.RemoveNodes(); pous.RemoveNodes();
                 foreach (var t in res.Elements("task")) t.Elements("pouInstance").Remove();
-                foreach (var g in res.Elements("globalVars").Where(g => (string)g.Attribute("type") == "Default").ToList()) { if ((string)g.Attribute("name") == "Default_Tag_Table") g.RemoveNodes(); else g.Remove(); }
+                foreach (var g in res.Elements("globalVars").ToList()) { var gt = (string)g.Attribute("type"); if (gt == "Default") { if ((string)g.Attribute("name") == "Default_Tag_Table") g.RemoveNodes(); else g.Remove(); } else if (gt == null) g.Remove(); }
             }
             int nd = 0, np = 0, nv = 0;
             foreach (var dt in exp.Descendants("dataTypes").Elements("dataType")) { string n = (string)dt.Attribute("name"); dts.Elements("dataType").Where(e => (string)e.Attribute("name") == n).Remove(); dts.Add(new XElement(dt)); nd++; }
@@ -240,8 +240,11 @@ public static class DiaHost
                     var ex = res.Elements("globalVars").FirstOrDefault(g => (string)g.Attribute("name") == gn);
                     if (ex == null)
                     {
-                        ex = new XElement("globalVars", new XAttribute("name", gn), new XAttribute("type", (string)eg.Attribute("type") ?? "Default"));
-                        var last = res.Elements("globalVars").First(); last.AddBeforeSelf(ex);
+                        ex = new XElement("globalVars", new XAttribute("name", gn));
+                        // user tag sheets carry a globalId and no type; system tables carry a type
+                        if (eg.Attribute("type") != null) ex.Add(new XAttribute("type", (string)eg.Attribute("type")));
+                        else ex.Add(new XAttribute("globalId", (string)eg.Attribute("globalId") ?? Guid.NewGuid().ToString()));
+                        var last = res.Elements("globalVars").Last(); last.AddAfterSelf(ex);
                     }
                     foreach (var v in eg.Elements("variable")) { string vn = (string)v.Attribute("name"); ex.Elements("variable").Where(e => (string)e.Attribute("name") == vn).Remove(); ex.Add(new XElement(v)); nv++; }
                 }
@@ -256,10 +259,70 @@ public static class DiaHost
                     foreach (var pi in et.Elements("pouInstance")) { if (first != null) first.AddBeforeSelf(new XElement(pi)); else t.Add(new XElement(pi)); }
                 }
             }
+            // ParseProgrammingProject only ADDS to the live model: existing POUs keep their old body
+            // and tag-table variables are appended (duplicates). doc already holds the complete merged
+            // project, so drop the live POUs, data types and Default tag-table variables first.
+            ClearLive(proj, doc.Root, clean);
             Call(Device, "ParseProgrammingProject", doc.Root, true);
             r["dataTypes"] = nd; r["pous"] = np; r["variables"] = nv;
             return r;
         });
+    }
+
+    static void ClearLive(object proj, XElement root, bool clean)
+    {
+        var pm = Get(proj, "PouManager");
+        int rp = 0, rd = 0, rv = 0, rs = 0;
+        if (clean)
+        {
+            // clean: also drop user POUs / data types / extra tag tables that are not in the import
+            foreach (var pou in new[] { "GetProgramPouList", "GetFbPouList", "GetFunctionPouList" }.SelectMany(g => ((IEnumerable)Call(pm, g)).Cast<object>()).ToList())
+            {
+                string n = Convert.ToString(Get(pou, "Name"));
+                if (n.StartsWith("DFB_")) continue;
+                if (!root.Element("types").Element("pous").Elements("pou").Any(e => (string)e.Attribute("name") == n)) { try { Call(pm, "RemovePou", pou); rp++; } catch (Exception ex) { Log.Add("remove pou " + n + ": " + Flat(ex)); } }
+            }
+            var dm0 = Get(proj, "DutManager");
+            foreach (var dt in ((IEnumerable)Get(dm0, "DataTypeList")).Cast<object>().ToList())
+            {
+                string n = Convert.ToString(Get(dt, "Name"));
+                if (!root.Element("types").Element("dataTypes").Elements("dataType").Any(e => (string)e.Attribute("name") == n)) { try { Call(dm0, "RemoveDataType", dt); rd++; } catch (Exception ex) { Log.Add("remove type " + n + ": " + Flat(ex)); } }
+            }
+            try
+            {
+                var sheets = (IList)Get(Get(proj, "GlobalVarManager"), "GlobalVarWorkSheetList");
+                var res = root.Element("instances").Element("configurations").Element("configuration").Element("resource");
+                foreach (var s in sheets.Cast<object>().ToList())
+                {
+                    string n = Convert.ToString(Get(s, "Name"));
+                    var g = res.Elements("globalVars").FirstOrDefault(e => (string)e.Attribute("name") == n);
+                    if (g != null && g.Attribute("type") != null) continue;   // system tables (Default, CanOpen, C ...)
+                    if (g == null && (n == "Default_Tag_Table" || n.EndsWith("_Tag_Table"))) continue;
+                    // live sheet is dropped; ParseProgrammingProject recreates the ones still in the merged XML
+                    try { sheets.Remove(s); rs++; } catch (Exception ex) { Log.Add("remove sheet " + n + ": " + Flat(ex)); }
+                }
+            }
+            catch (Exception ex) { Log.Add("GlobalVarManager: " + Flat(ex)); }
+        }
+        foreach (var n in root.Element("types").Element("pous").Elements("pou").Select(e => (string)e.Attribute("name")).ToList())
+        {
+            var a = new object[] { n, null };
+            var m = proj.GetType().GetMethod("TryGetPouByName");
+            if ((bool)m.Invoke(proj, a) && a[1] != null) { Call(pm, "RemovePou", a[1]); rp++; }
+        }
+        var dm = Get(proj, "DutManager");
+        foreach (var dt in ((IEnumerable)Get(dm, "DataTypeList")).Cast<object>().ToList())
+        {
+            string n = Convert.ToString(Get(dt, "Name"));
+            if (root.Element("types").Element("dataTypes").Elements("dataType").Any(e => (string)e.Attribute("name") == n)) { Call(dm, "RemoveDataType", dt); rd++; }
+        }
+        try
+        {
+            var live = Call(Device, "GetDefaultGlobalVarList") as IList;
+            if (live != null) { rv = live.Count; try { live.Clear(); } catch (Exception ex) { Log.Add("var clear: " + Flat(ex)); } }
+        }
+        catch (Exception ex) { Log.Add("GetDefaultGlobalVarList: " + Flat(ex)); }
+        Log.Add("cleared live model: pous " + rp + ", dataTypes " + rd + ", default vars " + rv + ", user tag tables " + rs);
     }
 
     // ------------------------------------------------------------------ compile

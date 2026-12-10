@@ -1,16 +1,4 @@
 "use strict";
-/**
- * Generator of a DIADesigner project fragment (".EXPORT"-style XML) from IEC 61131-3 Structured Text files.
- *
- * Supported file kinds (one object per file, as written by the AMIX project):
- *   TYPE n : ( a := 0, ... ); END_TYPE                  -> enumeration data type
- *   TYPE n : STRUCT ... END_STRUCT END_TYPE             -> structure data type
- *   FUNCTION_BLOCK n / PROGRAM n  + VAR blocks + body   -> POU (ST body after the last END_VAR)
- *   VAR_GLOBAL ... END_VAR                              -> global variables (address read from the
- *                                                          first comment of a line, e.g. (* M0 - text *))
- *
- * The result is merged into a project container by the host (import_export_into_program).
- */
 var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
     if (k2 === undefined) k2 = k;
     var desc = Object.getOwnPropertyDescriptor(m, k);
@@ -50,12 +38,25 @@ exports.collectEnums = collectEnums;
 exports.buildCallContext = buildCallContext;
 exports.hoistCallArguments = hoistCallArguments;
 exports.stToExport = stToExport;
+const node_crypto_1 = require("node:crypto");
+/**
+ * Generator of a DIADesigner project fragment (".EXPORT"-style XML) from IEC 61131-3 Structured Text files.
+ *
+ * Supported file kinds (one object per file, as written by the AMIX project):
+ *   TYPE n : ( a := 0, ... ); END_TYPE                  -> enumeration data type
+ *   TYPE n : STRUCT ... END_STRUCT END_TYPE             -> structure data type
+ *   FUNCTION_BLOCK n / PROGRAM n  + VAR blocks + body   -> POU (ST body after the last END_VAR)
+ *   VAR_GLOBAL ... END_VAR                              -> global variables (address read from the
+ *                                                          first comment of a line, e.g. (* M0 - text *))
+ *
+ * The result is merged into a project container by the host (import_export_into_program).
+ */
 const promises_1 = require("fs/promises");
 const fs = __importStar(require("fs"));
 const path = __importStar(require("path"));
 const ELEMENTARY = new Set([
     "BOOL", "SINT", "INT", "DINT", "LINT", "USINT", "UINT", "UDINT", "ULINT",
-    "BYTE", "WORD", "DWORD", "LWORD", "REAL", "LREAL", "TIME"
+    "BYTE", "WORD", "DWORD", "LWORD", "REAL", "LREAL", "TIME", "TIMER", "COUNTER"
 ]);
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 function applyRenames(text, renames) {
@@ -381,6 +382,7 @@ async function stToExport(inputs, outputPath, options = {}) {
     const dtXml = [];
     const pouXmls = [];
     const globals = [];
+    const sheets = new Map();
     let withAddress = 0;
     const seen = new Set();
     // Function block instances take no address; a comment such as (* M3 motor *) is a label, not an address.
@@ -424,7 +426,15 @@ async function stToExport(inputs, outputPath, options = {}) {
                         continue;
                     if (fbNames.has(v.type.trim()))
                         v.address = undefined;
-                    globals.push(varXml(v, "VAR", warnings, true));
+                    const sheet = options.gvlSheets && obj !== (options.tagTable ?? "Default_Tag_Table") ? obj : null;
+                    const x = varXml(v, "VAR", warnings, true);
+                    if (sheet) {
+                        if (!sheets.has(sheet))
+                            sheets.set(sheet, []);
+                        sheets.get(sheet).push(x);
+                    }
+                    else
+                        globals.push(x);
                     if (v.address)
                         withAddress++;
                 }
@@ -472,8 +482,9 @@ async function stToExport(inputs, outputPath, options = {}) {
         : "";
     const xml = `<?xml version="1.0" encoding="utf-8"?>\n<project><types><dataTypes>${dtXml.join("\n")}</dataTypes><pous>${pouXmls.join("\n")}</pous></types>` +
         `<instances><configurations><configuration name="Config"><resource name="Res">` +
-        `<globalVars name="${esc(options.tagTable ?? "Default_Tag_Table")}" type="Default">${globals.join("\n")}</globalVars>${task}` +
+        `<globalVars name="${esc(options.tagTable ?? "Default_Tag_Table")}" type="Default">${globals.join("\n")}</globalVars>` +
+        [...sheets].map(([n, v]) => `<globalVars name="${esc(n)}" globalId="${(0, node_crypto_1.randomUUID)()}">${v.join("\n")}</globalVars>`).join("") + task +
         `</resource></configuration></configurations></instances></project>\n`;
     await (0, promises_1.writeFile)(outputPath, xml, "utf8");
-    return { outputPath, dataTypes, pous, globalVariables: globals.length, withAddress, skipped, task: taskPrograms, warnings };
+    return { outputPath, dataTypes, pous, globalVariables: globals.length + [...sheets.values()].reduce((a, v) => a + v.length, 0), withAddress, skipped, task: taskPrograms, warnings };
 }
