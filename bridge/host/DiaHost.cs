@@ -125,7 +125,14 @@ public static class DiaHost
                 if (Shell != null)
                 {
                     var devs = Get(Shell, "ProjectDevices") as IEnumerable;
-                    if (devs != null) foreach (var d in devs) if (d.GetType().FullName.EndsWith("PLC.AS")) Device = d;
+                    // Several AS devices (e.g. leftover Controller_1): take the one whose program has the most POUs.
+                    int best = -1;
+                    if (devs != null) foreach (var d in devs) if (d.GetType().FullName.EndsWith("PLC.AS"))
+                    {
+                        int n = 0;
+                        try { n = ((XElement)Call(Get(Get(d, "ProgrammingProjectFunction"), "ProgrammingProject"), "GetXml")).Descendants().Count(e => e.Name.LocalName == "pou"); } catch { }
+                        if (n > best) { best = n; Device = d; }
+                    }
                 }
             });
             if (Device == null)
